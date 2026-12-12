@@ -1,0 +1,4 @@
+# STEPS:
+1. py -m pip install -r requirements.txt
+2. streamlit
+3. streamlit run main.py
