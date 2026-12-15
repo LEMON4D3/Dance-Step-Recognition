@@ -1,0 +1,5 @@
+MiModel/datasets/
+MiModel/unseen_videos/
+MiModel/sampled_outputs/
+
+__pycache__/
