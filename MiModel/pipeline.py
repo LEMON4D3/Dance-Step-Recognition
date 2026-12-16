@@ -18,11 +18,11 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "pose_landmarker_full.task"
 # Ordered list of the 6 engineered clip-level motion features
 FEATURE_NAMES = [
     "max_knee_lift",       # 1. Highest upward knee elevation relative to hip
-    "knee_lift_std",       # 2. Vertical knee movement variation across frames
-    "max_knee_asymmetry",  # 3. Max height gap between left and right knees (separates alternating lifts from side steps)
-    "hip_x_range",         # 4. Sideways hip shift across the clip
-    "max_step_width",      # 5. Widest horizontal ankle spread
-    "max_wrist_lift"       # 6. Highest upward wrist elevation relative to shoulder
+    "max_knee_asymmetry",  # 2. Max height gap between left and right knees
+    "hip_x_range",         # 3. Sideways hip shift across the clip
+    "max_step_width",      # 4. Widest horizontal ankle spread
+    "max_wrist_lift",      # 5. Highest upward wrist elevation relative to shoulder
+    "wrist_lift_std"       # 6. Vertical wrist movement variation (separates rhythmic arm raises from static poses)
 ]
 
 # Standard upper & lower body skeleton pairs (MediaPipe Pose indices)
@@ -168,11 +168,11 @@ def extract_clip_features(video_path: str, mirror: bool = False):
     # Aggregate frame measurements into a single 6-feature summary vector for the clip
     feature_vector = np.array([
         np.max(knee_lifts),
-        np.std(knee_lifts),
         np.max(knee_asymmetries),
         np.max(hip_xs) - np.min(hip_xs),
         np.max(step_widths),
-        np.max(wrist_lifts)
+        np.max(wrist_lifts),
+        np.std(wrist_lifts)
     ], dtype=np.float32)
-
+    
     return feature_vector, "Valid", annotated_frames
