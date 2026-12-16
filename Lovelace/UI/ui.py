@@ -1,8 +1,11 @@
 import streamlit as st
 import pandas as pd
+import os
+import tempfile
 
 from pathlib import Path
 from UI.function import clearVideo
+from Function.function import run_manual_test
 
 PAGE_TITLE = "Lovelace"
 st.set_page_config(page_title=PAGE_TITLE, layout="wide")
@@ -12,14 +15,14 @@ class UI:
     def __init__(self):
         self.model = None
         self.isAnalyzing = False
-        self.predictedDanceMove = ['lateral side step', 'alternating knee lift', 'step-touch with arm raise', 'unsupported'][3]
-        self.confidenceScore = "N/A"
+        self.result = None
 
-        self.educationalInterpretation = {
-            'lateral side step': "The lateral side step is a dance move that involves stepping to the side in a rhythmic manner. It is often used in various dance styles and can be performed with different arm movements.",
-            'alternating knee lift': "The alternating knee lift is a dance move that involves lifting the knees alternately while maintaining a steady rhythm. This move is commonly seen in aerobic dance routines and helps improve coordination and balance.",
-            'step-touch with arm raise': "The step-touch with arm raise is a dance move that combines a side step with a touch of the foot and an arm raise. It is often used in line dancing and fitness dance routines, providing a full-body workout while enhancing rhythm and timing.",
-            'unsupported': "The uploaded video does not match any of the supported dance moves. Please ensure that the video is a 2.0-4.0 second MP4 clip featuring a single front-facing visible performer performing one of the supported dance moves: lateral side step, alternating knee lift, or step-touch with arm raise."
+        self.educationalInterpretations = {
+            "lateral side step": "A rhythmic side-to-side step that shifts weight laterally.",
+            "alternating knee lift": "Alternately lift each knee while keeping a steady rhythm and balance.",
+            "step touch with arm raise": "Step to the side, bring the other foot in to touch, and coordinate an arm raise.",
+            "unsupported": "The clip was not identified as one of the supported dance moves.",
+            "human_review": "The prediction confidence was below the threshold, so this clip needs manual review.",
         }
 
         cssPath = Path(__file__).with_name("style.css")
@@ -41,8 +44,38 @@ class UI:
     def LeftColumn(self):
         with self.leftCol:
             with st.container(border=True):
-                st.write("Trained Random Forest Classifier")
-                self.model = st.file_uploader("Upload Model", type=['pkl'])
+                st.markdown(
+                    "<h3 style='text-align: center;'>System Scope & Policy</h3>",
+                    unsafe_allow_html=True
+                )
+
+                st.markdown(
+                    "<hr style='margin: 0.3rem 0;'>",
+                    unsafe_allow_html=True
+                )
+
+                st.markdown("**Supported Classes (3):**")
+                st.markdown(
+                    "- `ALTERNATING KNEE LIFT`\n"
+                    "- `LATERAL SIDE STEP`\n"
+                    "- `STEP TOUCH WITH ARM RAISE`"
+                )
+
+                st.markdown("**Accepted Input Rules:**")
+                st.markdown(
+                    "- **Format:** Single `.mp4` clip (~2–4 sec)\n"
+                    "- **Subject:** 1 front-facing, fully visible performer\n"
+                    "- **Tracking:** ≥ 6 of 8 sampled frames valid\n"
+                    f"- **Confidence Gate:** ≥ `{.80:.0%}` (else flagged *Unknown*)"
+                )
+
+                st.markdown("**System Boundaries:**")
+                st.markdown(
+                    "- Whole-clip classification only (no frame-by-frame labels)\n"
+                    "- Corrupt/short/untracked clips auto-reject (*Invalid Clip*)\n"
+                    "- Off-policy moves can be flagged for *Manual Review*\n"
+                    "- Excludes live video, multi-person, or form grading"
+                )
 
     # RIGHT COLUMN
     def RightColumn(self):
@@ -55,56 +88,97 @@ class UI:
                     with st.container(key="modelCardTitle"):
                         st.header("Upload & Preview Dance Video Clip")
 
-                    st.header("Project & Input Scope") 
-                    st.markdown("**Supported:** \nLateral side step \nAlternating knee lift \nStep-touch with arm raise")
-                    st.markdown("**Acceptance Policy:** \n2.0-4.0 second MP4 video clips, single front-facing visible performer")                    
-
                     videoSlot = st.empty()
 
-                    self.inputVideo = st.file_uploader("Upload sample video", type=['.mp4'], accept_multiple_files=False, key="inputVideo")
+                    def clearAnalysisResult():
+                        st.session_state.pop("analysis_result", None)
+                    
+                    self.inputVideo = st.file_uploader(
+                        "Upload sample video", 
+                        type=['.mp4'], 
+                        accept_multiple_files=False, 
+                        key="inputVideo",
+                        on_change=clearAnalysisResult,
+                    )
+                    
                     with videoSlot.container():
                         if self.inputVideo is None:
                             st.info("Your MP4 preview will appear here after you upload a video.")
                         else:
                             st.video(self.inputVideo)
                     
-                    canAnalyze = self.inputVideo is not None and self.model is not None
+                    uploaded_video = self.inputVideo
+                    if uploaded_video is None:
+                        st.session_state.pop("analysis_result", None)
+                        
+                    canAnalyze = uploaded_video is not None
+
                     if st.button(
                         "Analyze Dance Clip",
                         type="primary",
                         use_container_width=True,
-                        disabled = not canAnalyze
+                        disabled=not canAnalyze
                     ):
-                        self.isAnalyzing = True
-                        st.info("Analyzing dance clip... (this may take a few seconds)")
+                        if uploaded_video is not None:
+                            with st.spinner("Analyzing dance clip..."):
+                                with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temp_video:
+                                    temp_video.write(uploaded_video.getvalue())
+                                    video_path = temp_video.name
+
+                                try:
+                                    st.session_state["analysis_result"] = run_manual_test(video_path)
+                                finally:
+                                    os.unlink(video_path)
 
             
             with rightCol:
+
                 # Model Inference & Prediction
-                with st.container(border=True):
-                    with st.container(key="predictionCardTitle"):
-                        st.header("Model Inference & Prediction")
-
+                result = st.session_state.get("analysis_result")
+                if result is None:
+                    st.info("After analyzing a video clip, the model's inference and prediction results will appear here.")
+                else:
                     with st.container(border=True):
-                        st.markdown("**Uniform Sampling** (8 frames)")
+                        if result['status'] == 'Error':
+                            st.error(result['message'])
+                        
+                        with st.container(key="predictionCardTitle"):
+                            st.header("Model Inference & Prediction")
 
-                    with st.container(border=True):
-                        st.markdown("**Classification Result**")
-                        st.markdown(f"**Predicted Dance Move: {self.predictedDanceMove}**")
-                        st.markdown(f"**Confidence Score:** {self.confidenceScore if hasattr(self, 'confidenceScore') else 'N/A'}")
+                        if result['status'] == 'Success':
+                            with st.container(border=True):
+                                st.markdown("**Uniform Sampling** (8 frames)")
+                                st.image(
+                                    result["grid_path"],
+                                    caption="8 uniformly sampled frames",
+                                    width="stretch",
+                                )
 
-                        st.divider()
+                        with st.container(border=True):
+                            st.markdown("<p><strong>Classification Result</strong></p>", unsafe_allow_html=True)
+                            st.markdown(f"Predicted Dance Move: {result['label']}")
+                            st.markdown(f"Confidence Score: {result['confidence']:.2%}")
 
-                        st.markdown("**Educational Interpretation**")
-                        st.markdown(f"{self.educationalInterpretation.get(self.predictedDanceMove, 'N/A')}")
+                            st.markdown(
+                                "<hr style='margin: 0.3rem 0;'>",
+                                unsafe_allow_html=True
+                            )
 
-                    if st.button(
-                        "Flag for Manual Review",
-                        type="secondary",
-                        use_container_width=True,
-                        disabled = self.predictedDanceMove == 'unsupported'
-                    ):
-                        st.info("Flagged for manual review. Thank you for your feedback!")
+                            st.markdown("<p><strong>Educational Interpretation</strong></p>", unsafe_allow_html=True)
+                            label = str(result.get("label", "")).strip().casefold().replace("-", " ")
+                            st.write(
+                                self.educationalInterpretations.get(
+                                    label, "No interpretation is available for this prediction."
+                                )
+                            )
+
+                        if st.button(
+                            "Flag for Manual Review",
+                            type="secondary",
+                            use_container_width=True,
+                            disabled = result['label'] == 'human_review'
+                        ):
+                            st.info("Flagged for manual review. Thank you for your feedback!")
 
                 # Session Prediction History
                 with st.container(border=True):
