@@ -19,7 +19,6 @@ CONFIDENCE_THRESHOLD = 0.80
 
 # Get the next output directory
 def get_next_output_dir(base_dir: str) -> str:
-    """Finds the highest numbered folder in `sampled_outputs/` and returns the next number (1, 2, 3...)."""
     os.makedirs(base_dir, exist_ok=True)
     existing_nums = [
         int(name) for name in os.listdir(base_dir)

@@ -7,13 +7,16 @@ import os
 import tempfile
 
 from pathlib import Path
-from UI.function import clearVideo
 from Function.function import run_manual_test
 
 PAGE_TITLE = "Lovelace"
 st.set_page_config(page_title=PAGE_TITLE, layout="wide")
 
 class UI:
+
+    # ====
+    # INITIALIZATION
+    # ====
 
     def __init__(self):
         self.model = None
@@ -42,11 +45,35 @@ class UI:
         self.RightColumn()
         self.Footer()
 
+    # ====
+    # RESET STATES
+    # ===
 
-    # LEFT COLUMN
+    def clear_result_on_upload(self):
+        st.session_state.pop("analysis_result", None)
+        st.session_state.pop("restored_history_video", None)
+        st.session_state.pop("restored_history_filename", None)
+        st.session_state.pop("current_history_index", None)
+
+    def clear_analysis_and_upload(self):
+        st.session_state.pop("analysis_result", None)
+        st.session_state.pop("restored_history_video", None)
+        st.session_state.pop("restored_history_filename", None)
+        st.session_state.pop("current_history_index", None)
+        st.session_state["upload_version"] += 1
+
+    def clear_history(self):
+        st.session_state["predictionHistory"] = []
+        self.clear_analysis_and_upload()
+
+    # ===
+    # COLUMN
+    # ===
+
+    ### LEFT COLUMN
     def LeftColumn(self):
         with self.leftCol:
-            # System Scope & Policy
+            ## System Scope & Policy
             with st.container(border=True):
                 st.markdown(
                     "<h3 style='text-align: center;'>System Scope & Policy</h3>",
@@ -81,24 +108,7 @@ class UI:
                     "- Excludes live video, multi-person, or form grading"
                 )
 
-    def clear_result_on_upload(self):
-        st.session_state.pop("analysis_result", None)
-        st.session_state.pop("restored_history_video", None)
-        st.session_state.pop("restored_history_filename", None)
-        st.session_state.pop("current_history_index", None)
-
-    def clear_analysis_and_upload(self):
-        st.session_state.pop("analysis_result", None)
-        st.session_state.pop("restored_history_video", None)
-        st.session_state.pop("restored_history_filename", None)
-        st.session_state.pop("current_history_index", None)
-        st.session_state["upload_version"] += 1
-
-    def clear_history(self):
-        st.session_state["predictionHistory"] = []
-        self.clear_analysis_and_upload()
-
-    # RIGHT COLUMN
+    ### RIGHT COLUMN
     def RightColumn(self):
         st.session_state.setdefault("predictionHistory", [])
 
@@ -106,7 +116,8 @@ class UI:
             leftCol, rightCol = st.columns(2)
 
             with leftCol:
-                # Model Card
+
+                ## Model Card
                 with st.container(border=True):
                     with st.container(key="modelCardTitle"):
                         st.header("Upload & Preview Dance Video Clip")
@@ -185,7 +196,7 @@ class UI:
             
             with rightCol:
 
-                # Model Inference & Prediction
+                ## Model Inference & Prediction
                 result = st.session_state.get("analysis_result")
                 if result is None:
                     st.info("After analyzing a video clip, the model's inference and prediction results will appear here.")
@@ -197,6 +208,7 @@ class UI:
                         with st.container(key="predictionCardTitle"):
                             st.header("Model Inference & Prediction")
 
+                        # DATA SAMPLING VISUALIZATION
                         if result['status'] == 'Success':
                             with st.container(border=True):
                                 st.markdown("**Uniform Sampling** (8 frames)")
@@ -206,6 +218,7 @@ class UI:
                                     width="stretch",
                                 )
 
+                        # PREDICTION RESULTS
                         with st.container(border=True):
                             st.markdown("<p><strong>Classification Result</strong></p>", unsafe_allow_html=True)
                             st.markdown(f"Predicted Dance Move: {result['label']}")
@@ -216,6 +229,7 @@ class UI:
                                 unsafe_allow_html=True
                             )
 
+                            # EDUCATIONAL INTERPRETATION
                             st.markdown("<p><strong>Educational Interpretation</strong></p>", unsafe_allow_html=True)
                             label = str(result.get("label", "")).strip().casefold().replace("-", " ")
                             st.write(
@@ -224,6 +238,7 @@ class UI:
                                 )
                             )
 
+                        # FLAG FOR MANUAL REVIEW BUTTON
                         if st.button(
                             "Flag for Manual Review",
                             type="secondary",
@@ -250,15 +265,15 @@ class UI:
 
                             st.rerun()
 
-                        if st.button(
+                        # CLEAR ANALYSIS RESULT BUTTON
+                        st.button(
                             "Clear Analysis Result",
                             type="secondary",
                             use_container_width=True,
                             on_click=self.clear_analysis_and_upload,
-                        ):
-                            pass
+                        )
 
-                # Session Prediction History
+                ## Session Prediction History
                 with st.container(border=True):
                     with st.container(key="listCardTitle"):
                         st.header("Session Prediction History")
@@ -271,6 +286,7 @@ class UI:
                         'Status',
                     ]
 
+                    # TABLE CREATION
                     history = st.session_state.get('predictionHistory', [])
                     historyDf = pd.DataFrame(history, columns=columns)
                     selection = st.dataframe(
@@ -282,6 +298,7 @@ class UI:
                         selection_mode="single-row",
                     )
 
+                    # RESTORE SELECTED CLIP BUTTON
                     if st.button(
                         "Restore Selected Clip",
                         type="secondary",
@@ -299,14 +316,18 @@ class UI:
                             st.session_state["upload_version"] += 1
                             st.rerun()
 
-                    if st.button(
+                    # CLEAR HISTORY BUTTON
+                    st.button(
                         "Clear History",
                         type="secondary",
                         use_container_width=True,
                         disabled = len(history) == 0,
                         on_click=self.clear_history
-                    ):
-                        pass
+                    )
+
+    # ====
+    # FOOTER
+    # ====
 
     def Footer(self):
         with st.container():
