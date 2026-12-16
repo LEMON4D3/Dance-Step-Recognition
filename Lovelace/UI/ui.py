@@ -19,7 +19,6 @@ class UI:
         self.model = None
         self.isAnalyzing = False
         self.result = None
-        self.historyResults = []
 
         self.educationalInterpretations = {
             "lateral side step": "A rhythmic side-to-side step that shifts weight laterally.",
@@ -47,6 +46,7 @@ class UI:
     # LEFT COLUMN
     def LeftColumn(self):
         with self.leftCol:
+            # System Scope & Policy
             with st.container(border=True):
                 st.markdown(
                     "<h3 style='text-align: center;'>System Scope & Policy</h3>",
@@ -70,7 +70,7 @@ class UI:
                     "- **Format:** Single `.mp4` clip (~2–4 sec)\n"
                     "- **Subject:** 1 front-facing, fully visible performer\n"
                     "- **Tracking:** ≥ 6 of 8 sampled frames valid\n"
-                    f"- **Confidence Gate:** ≥ `{.80:.0%}` (else flagged *Unknown*)"
+                    f"- **Confidence Gate:** ≥ `{.80:.0%}` (else flagged **Manual Review**)"
                 )
 
                 st.markdown("**System Boundaries:**")
@@ -83,9 +83,14 @@ class UI:
 
     def clear_result_on_upload(self):
         st.session_state.pop("analysis_result", None)
+        st.session_state.pop("restored_history_video", None)
+        st.session_state.pop("restored_history_filename", None)
+        st.session_state.pop("current_history_index", None)
 
     def clear_analysis_and_upload(self):
         st.session_state.pop("analysis_result", None)
+        st.session_state.pop("restored_history_video", None)
+        st.session_state.pop("restored_history_filename", None)
         st.session_state.pop("current_history_index", None)
         st.session_state["upload_version"] += 1
 
@@ -106,12 +111,10 @@ class UI:
                     with st.container(key="modelCardTitle"):
                         st.header("Upload & Preview Dance Video Clip")
 
+                    # Video Upload & Analyze
                     videoSlot = st.empty()
 
                     st.session_state.setdefault("upload_version", 0)
-
-                    
-                    
                     self.inputVideo = st.file_uploader(
                         "Upload sample video", 
                         type=['.mp4'], 
@@ -122,6 +125,7 @@ class UI:
                     
                     restored_video = st.session_state.get("restored_history_video")
 
+                    # Video Container
                     with videoSlot.container():
                         if restored_video is not None:
                             st.video(restored_video)
@@ -135,6 +139,7 @@ class UI:
                         
                     canAnalyze = uploaded_video is not None
 
+                    # Analyze Button
                     if st.button(
                         "Analyze Dance Clip",
                         type="primary",
