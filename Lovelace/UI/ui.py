@@ -1,3 +1,6 @@
+from datetime import datetime
+
+import cv2
 import streamlit as st
 import pandas as pd
 import os
@@ -16,6 +19,7 @@ class UI:
         self.model = None
         self.isAnalyzing = False
         self.result = None
+        self.historyResults = []
 
         self.educationalInterpretations = {
             "lateral side step": "A rhythmic side-to-side step that shifts weight laterally.",
@@ -77,8 +81,22 @@ class UI:
                     "- Excludes live video, multi-person, or form grading"
                 )
 
+    def clear_result_on_upload(self):
+        st.session_state.pop("analysis_result", None)
+
+    def clear_analysis_and_upload(self):
+        st.session_state.pop("analysis_result", None)
+        st.session_state.pop("current_history_index", None)
+        st.session_state["upload_version"] += 1
+
+    def clear_history(self):
+        st.session_state["predictionHistory"] = []
+        self.clear_analysis_and_upload()
+
     # RIGHT COLUMN
     def RightColumn(self):
+        st.session_state.setdefault("predictionHistory", [])
+
         with self.rightCol:
             leftCol, rightCol = st.columns(2)
 
@@ -90,26 +108,30 @@ class UI:
 
                     videoSlot = st.empty()
 
-                    def clearAnalysisResult():
-                        st.session_state.pop("analysis_result", None)
+                    st.session_state.setdefault("upload_version", 0)
+
+                    
                     
                     self.inputVideo = st.file_uploader(
                         "Upload sample video", 
                         type=['.mp4'], 
                         accept_multiple_files=False, 
-                        key="inputVideo",
-                        on_change=clearAnalysisResult,
+                        key=f"inputVideo_{st.session_state['upload_version']}",
+                        on_change=self.clear_result_on_upload,
                     )
                     
+                    restored_video = st.session_state.get("restored_history_video")
+
                     with videoSlot.container():
-                        if self.inputVideo is None:
+                        if restored_video is not None:
+                            st.video(restored_video)
+                            st.caption(st.session_state.get("restored_history_filename", "History clip"))
+                        elif self.inputVideo is None:
                             st.info("Your MP4 preview will appear here after you upload a video.")
                         else:
                             st.video(self.inputVideo)
                     
                     uploaded_video = self.inputVideo
-                    if uploaded_video is None:
-                        st.session_state.pop("analysis_result", None)
                         
                     canAnalyze = uploaded_video is not None
 
@@ -122,11 +144,36 @@ class UI:
                         if uploaded_video is not None:
                             with st.spinner("Analyzing dance clip..."):
                                 with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as temp_video:
-                                    temp_video.write(uploaded_video.getvalue())
+                                    video_bytes = uploaded_video.getvalue()
+                                    temp_video.write(video_bytes)
+                                    
                                     video_path = temp_video.name
 
                                 try:
-                                    st.session_state["analysis_result"] = run_manual_test(video_path)
+                                    capture = cv2.VideoCapture(video_path)
+                                    try:
+                                        fps = capture.get(cv2.CAP_PROP_FPS)
+                                        frame_count = capture.get(cv2.CAP_PROP_FRAME_COUNT)
+                                    finally:
+                                        capture.release()
+
+                                    duration = f"{frame_count / fps:.2f}s" if fps > 0 and frame_count > 0 else "Unknown"
+                                    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+                                    result = run_manual_test(video_path)
+                                    st.session_state["analysis_result"] = result
+
+                                    st.session_state["predictionHistory"].insert(0, {
+                                        "Timestamp": timestamp,
+                                        "Clip Filename": uploaded_video.name,
+                                        "Predicted Dance Move": result.get("label", "N/A"),
+                                        "Duration": duration,
+                                        "Status": result.get("status", "Error"),
+                                        "_result": result,
+                                        "_video_bytes": video_bytes,
+                                    })
+                                    st.session_state["current_history_index"] = 0
+                                    st.session_state.pop("loaded_history_index", None)
                                 finally:
                                     os.unlink(video_path)
 
@@ -176,9 +223,35 @@ class UI:
                             "Flag for Manual Review",
                             type="secondary",
                             use_container_width=True,
-                            disabled = result['label'] == 'human_review'
+                            disabled=(
+                                result.get("label") == "human_review"
+                                or result.get("manual_review_flagged", False)
+                            )
                         ):
-                            st.info("Flagged for manual review. Thank you for your feedback!")
+                            updated_result = dict(st.session_state["analysis_result"])
+                            updated_result["original_label"] = updated_result.get("label", "N/A")
+                            updated_result["label"] = "Flag for Manual Review"
+                            updated_result["status"] = "Manual Review"
+                            updated_result["manual_review_flagged"] = True
+
+                            st.session_state["analysis_result"] = updated_result
+
+                            index = st.session_state.get("current_history_index")
+                            if index is not None:
+                                entry = st.session_state["predictionHistory"][index]
+                                entry["Predicted Dance Move"] = updated_result["label"]
+                                entry["Status"] = updated_result["status"]
+                                entry["_result"] = updated_result
+
+                            st.rerun()
+
+                        if st.button(
+                            "Clear Analysis Result",
+                            type="secondary",
+                            use_container_width=True,
+                            on_click=self.clear_analysis_and_upload,
+                        ):
+                            pass
 
                 # Session Prediction History
                 with st.container(border=True):
@@ -195,17 +268,40 @@ class UI:
 
                     history = st.session_state.get('predictionHistory', [])
                     historyDf = pd.DataFrame(history, columns=columns)
-                    st.dataframe(historyDf, use_container_width=True, hide_index=True)
+                    selection = st.dataframe(
+                        historyDf,
+                        use_container_width=True,
+                        hide_index=True,
+                        key="history_table",
+                        on_select="rerun",
+                        selection_mode="single-row",
+                    )
+
+                    if st.button(
+                        "Restore Selected Clip",
+                        type="secondary",
+                        use_container_width=True,
+                        disabled = not selection.selection.rows
+                    ):
+                        if selection.selection.rows:
+                            selected_index = selection.selection.rows[0]
+                            st.session_state["current_history_index"] = selected_index
+                            selected = history[selected_index]
+                            st.session_state["analysis_result"] = selected["_result"]
+                            st.session_state["restored_history_video"] = selected["_video_bytes"]
+                            st.session_state["restored_history_filename"] = selected["Clip Filename"]
+                            st.session_state["loaded_history_index"] = selected_index
+                            st.session_state["upload_version"] += 1
+                            st.rerun()
 
                     if st.button(
                         "Clear History",
                         type="secondary",
                         use_container_width=True,
-                        disabled = len(history) == 0
+                        disabled = len(history) == 0,
+                        on_click=self.clear_history
                     ):
-                        st.session_state['predictionHistory'] = []
-                        clearVideo("inputVideo")
-                        st.info("Prediction history cleared.")
+                        pass
 
     def Footer(self):
         with st.container():

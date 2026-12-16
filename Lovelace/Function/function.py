@@ -107,7 +107,7 @@ def run_manual_test(videoPath: str = "") -> dict:
             # Error for low confidence prediction so like human review is needed
             print(f"❌ LOW CONFIDENCE PREDICTION: {best_prob:.2%} (Closest match: {top_class})")
             return {
-                'status': "Error", 
+                'status': "Manual Review", 
                 'message': f"❌ LOW CONFIDENCE PREDICTION: {best_prob:.2%} (Closest match: {top_class})", 
                 'label': 'human_review', 
                 'confidence': best_prob

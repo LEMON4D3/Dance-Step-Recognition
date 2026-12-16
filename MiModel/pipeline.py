@@ -1,4 +1,10 @@
+from contextlib import contextmanager
 import os
+import sys
+
+os.environ["GLOG_minloglevel"] = "3"
+os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
+
 import cv2
 import numpy as np
 import mediapipe as mp
@@ -57,6 +63,19 @@ def draw_pose_skeleton(rgb_frame: np.ndarray, landmarks) -> np.ndarray:
 
     return annotated
 
+# Suppress the logs
+@contextmanager
+def suppress_cpp_logs():
+    sys.stderr.flush()
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    old_stderr = os.dup(2)
+    os.dup2(devnull, 2)
+    try:
+        yield
+    finally:
+        os.dup2(old_stderr, 2)
+        os.close(devnull)
+        os.close(old_stderr)
 
 def extract_clip_features(video_path: str, mirror: bool = False):
     # Check if the .task pose model file exists in the project directory
@@ -115,51 +134,52 @@ def extract_clip_features(video_path: str, mirror: bool = False):
     usable_poses = 0
 
     # Start MediaPipe PoseLandmarker and process each of the 8 sampled frames
-    with vision.PoseLandmarker.create_from_options(options) as landmarker:
-        for frame in sampled_frames:
-            mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame)
-            result = landmarker.detect(mp_image)
+    with suppress_cpp_logs():
+        with vision.PoseLandmarker.create_from_options(options) as landmarker:
+            for frame in sampled_frames:
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame)
+                result = landmarker.detect(mp_image)
 
-            # Keep original frame if no person/pose was detected
-            if not result.pose_landmarks or len(result.pose_landmarks) == 0:
-                annotated_frames.append(frame)
-                continue
+                # Keep original frame if no person/pose was detected
+                if not result.pose_landmarks or len(result.pose_landmarks) == 0:
+                    annotated_frames.append(frame)
+                    continue
 
-            lm = result.pose_landmarks[0]
+                lm = result.pose_landmarks[0]
 
-            # Draw the green skeleton and red joint dots onto this frame
-            annotated_frames.append(draw_pose_skeleton(frame, lm))
+                # Draw the green skeleton and red joint dots onto this frame
+                annotated_frames.append(draw_pose_skeleton(frame, lm))
 
-            # Verify that all key lower-body and torso joints meet the visibility threshold
-            required_ids = [
-                LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP,
-                LEFT_KNEE, RIGHT_KNEE, LEFT_ANKLE, RIGHT_ANKLE
-            ]
-            if any((lm[i].visibility is not None and lm[i].visibility < 0.5) for i in required_ids):
-                continue
+                # Verify that all key lower-body and torso joints meet the visibility threshold
+                required_ids = [
+                    LEFT_SHOULDER, RIGHT_SHOULDER, LEFT_HIP, RIGHT_HIP,
+                    LEFT_KNEE, RIGHT_KNEE, LEFT_ANKLE, RIGHT_ANKLE
+                ]
+                if any((lm[i].visibility is not None and lm[i].visibility < 0.5) for i in required_ids):
+                    continue
 
-            usable_poses += 1
+                usable_poses += 1
 
-            # Compute torso length as a body-scale normalizer (invariant to camera distance)
-            mid_shoulder_y = (lm[LEFT_SHOULDER].y + lm[RIGHT_SHOULDER].y) / 2.0
-            mid_hip_x = (lm[LEFT_HIP].x + lm[RIGHT_HIP].x) / 2.0
-            mid_hip_y = (lm[LEFT_HIP].y + lm[RIGHT_HIP].y) / 2.0
-            torso_len = max(abs(mid_hip_y - mid_shoulder_y), 1e-3)
+                # Compute torso length as a body-scale normalizer (invariant to camera distance)
+                mid_shoulder_y = (lm[LEFT_SHOULDER].y + lm[RIGHT_SHOULDER].y) / 2.0
+                mid_hip_x = (lm[LEFT_HIP].x + lm[RIGHT_HIP].x) / 2.0
+                mid_hip_y = (lm[LEFT_HIP].y + lm[RIGHT_HIP].y) / 2.0
+                torso_len = max(abs(mid_hip_y - mid_shoulder_y), 1e-3)
 
-            # Calculate upward knee elevation (y increases downward in image coordinates)
-            l_knee = (lm[LEFT_HIP].y - lm[LEFT_KNEE].y) / torso_len
-            r_knee = (lm[RIGHT_HIP].y - lm[RIGHT_KNEE].y) / torso_len
-            knee_lifts.append(max(l_knee, r_knee))
-            knee_asymmetries.append(abs(l_knee - r_knee))
+                # Calculate upward knee elevation (y increases downward in image coordinates)
+                l_knee = (lm[LEFT_HIP].y - lm[LEFT_KNEE].y) / torso_len
+                r_knee = (lm[RIGHT_HIP].y - lm[RIGHT_KNEE].y) / torso_len
+                knee_lifts.append(max(l_knee, r_knee))
+                knee_asymmetries.append(abs(l_knee - r_knee))
 
-            # Record normalized horizontal hip center and ankle-to-ankle step width
-            hip_xs.append(mid_hip_x / torso_len)
-            step_widths.append(abs(lm[LEFT_ANKLE].x - lm[RIGHT_ANKLE].x) / torso_len)
+                # Record normalized horizontal hip center and ankle-to-ankle step width
+                hip_xs.append(mid_hip_x / torso_len)
+                step_widths.append(abs(lm[LEFT_ANKLE].x - lm[RIGHT_ANKLE].x) / torso_len)
 
-            # Calculate upward wrist elevation relative to shoulder height
-            l_wrist = (lm[LEFT_SHOULDER].y - lm[LEFT_WRIST].y) / torso_len
-            r_wrist = (lm[RIGHT_SHOULDER].y - lm[RIGHT_WRIST].y) / torso_len
-            wrist_lifts.append(max(l_wrist, r_wrist))
+                # Calculate upward wrist elevation relative to shoulder height
+                l_wrist = (lm[LEFT_SHOULDER].y - lm[LEFT_WRIST].y) / torso_len
+                r_wrist = (lm[RIGHT_SHOULDER].y - lm[RIGHT_WRIST].y) / torso_len
+                wrist_lifts.append(max(l_wrist, r_wrist))
 
     # Reject clips with fewer than 6 valid pose detections out of 8 frames
     if usable_poses < 6:
